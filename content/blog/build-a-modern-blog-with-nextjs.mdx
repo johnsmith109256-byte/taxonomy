@@ -1,0 +1,300 @@
+---
+title: Build a Modern Blog with Next.js
+description: A comprehensive guide to building a blog with markdown rendering, syntax highlighting, and a table of contents using Next.js and MDX.
+image: /images/blog/blog-post-1.jpg
+date: "2023-04-15"
+authors:
+  - shadcn
+---
+
+Building a modern blog requires more than just rendering text on a page. You need syntax highlighting for code blocks, a navigable table of contents, and well-structured markdown rendering. In this post, we'll walk through how to achieve all of this using Next.js, MDX, and Contentlayer.
+
+## Getting Started with MDX
+
+MDX is a powerful format that lets you write JSX directly in your markdown files. Combined with Contentlayer, it provides a type-safe way to manage your content.
+
+First, install the required dependencies:
+
+```bash
+pnpm add contentlayer next-contentlayer
+pnpm add -D rehype-pretty-code rehype-slug rehype-autolink-headings
+```
+
+### Configuring Contentlayer
+
+Create a `contentlayer.config.js` at the root of your project to define your document types:
+
+```js title="contentlayer.config.js"
+import { defineDocumentType, makeSource } from "contentlayer/source-files"
+
+export const Post = defineDocumentType(() => ({
+  name: "Post",
+  filePathPattern: `blog/**/*.mdx`,
+  contentType: "mdx",
+  fields: {
+    title: { type: "string", required: true },
+    description: { type: "string" },
+    date: { type: "date", required: true },
+    published: { type: "boolean", default: true },
+    image: { type: "string", required: true },
+    authors: {
+      type: "list",
+      of: { type: "string" },
+      required: true,
+    },
+  },
+}))
+```
+
+### Writing Your First Post
+
+Create an MDX file in your `content/blog` directory:
+
+```markdown
+---
+title: My First Post
+description: Getting started with Next.js blogging.
+date: "2023-01-01"
+image: /images/blog/cover.jpg
+authors:
+  - your-name
+---
+
+Your content goes here!
+```
+
+## Syntax Highlighting with Rehype Pretty Code
+
+One of the most important features of a technical blog is proper syntax highlighting. We use `rehype-pretty-code` powered by Shiki to achieve beautiful, accurate highlighting.
+
+### Setting Up the Rehype Plugin
+
+Add the plugin to your Contentlayer MDX configuration:
+
+```ts title="contentlayer.config.js"
+import rehypePrettyCode from "rehype-pretty-code"
+
+export default makeSource({
+  mdx: {
+    rehypePlugins: [
+      [
+        rehypePrettyCode,
+        {
+          theme: "github-dark",
+          onVisitLine(node) {
+            if (node.children.length === 0) {
+              node.children = [{ type: "text", value: " " }]
+            }
+          },
+          onVisitHighlightedLine(node) {
+            node.properties.className.push("line--highlighted")
+          },
+        },
+      ],
+    ],
+  },
+})
+```
+
+### Highlighting in Action
+
+Here's an example of a React component with syntax highlighting:
+
+```tsx title="components/blog-card.tsx" {4,8-12}
+import Image from "next/image"
+import Link from "next/link"
+
+interface BlogCardProps {
+  title: string
+  description: string
+  date: string
+  image: string
+  slug: string
+}
+
+export function BlogCard({
+  title,
+  description,
+  date,
+  image,
+  slug,
+}: BlogCardProps) {
+  return (
+    <Link href={slug} className="group relative flex flex-col space-y-2">
+      <Image
+        src={image}
+        alt={title}
+        width={804}
+        height={452}
+        className="rounded-md border bg-muted transition-colors"
+      />
+      <h2 className="text-2xl font-extrabold">{title}</h2>
+      <p className="text-muted-foreground">{description}</p>
+      <p className="text-sm text-muted-foreground">{date}</p>
+    </Link>
+  )
+}
+```
+
+You can also highlight inline code like `const greeting = "Hello World"` or show terminal commands:
+
+```bash
+# Clone the repository
+git clone https://github.com/shadcn-ui/taxonomy.git
+
+# Install dependencies
+cd taxonomy
+pnpm install
+
+# Start development server
+pnpm dev
+```
+
+## Building a Table of Contents
+
+A table of contents (ToC) helps readers navigate long-form content. We'll build one that automatically generates from the headings in each post and highlights the current section as you scroll.
+
+### Extracting Headings from Markdown
+
+We use `mdast-util-toc` and `remark` to parse the markdown AST and extract heading structure:
+
+```ts title="lib/toc.ts"
+import { toc } from "mdast-util-toc"
+import { remark } from "remark"
+import { visit } from "unist-util-visit"
+
+export async function getTableOfContents(
+  content: string
+): Promise<TableOfContents> {
+  const result = await remark().use(getToc).process(content)
+  return result.data
+}
+```
+
+### The Table of Contents Component
+
+The ToC component uses an `IntersectionObserver` to track which heading is currently in view:
+
+```tsx title="components/toc.tsx"
+"use client"
+
+import * as React from "react"
+
+function useActiveItem(itemIds: string[]) {
+  const [activeId, setActiveId] = React.useState<string>("")
+
+  React.useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveId(entry.target.id)
+          }
+        })
+      },
+      { rootMargin: "0% 0% -80% 0%" }
+    )
+
+    itemIds.forEach((id) => {
+      const element = document.getElementById(id)
+      if (element) observer.observe(element)
+    })
+
+    return () => {
+      itemIds.forEach((id) => {
+        const element = document.getElementById(id)
+        if (element) observer.unobserve(element)
+      })
+    }
+  }, [itemIds])
+
+  return activeId
+}
+```
+
+### Integrating the ToC in the Blog Layout
+
+The final step is to wire it all together in the blog post page. The ToC appears on the right side of the article on larger screens:
+
+```tsx title="app/(marketing)/blog/[...slug]/page.tsx"
+export default async function PostPage({ params }) {
+  const post = await getPostFromParams(params)
+  const toc = await getTableOfContents(post.body.raw)
+
+  return (
+    <article
+      className="container relative max-w-3xl py-6 lg:py-10
+      xl:grid xl:max-w-none xl:grid-cols-[1fr_300px] xl:gap-10"
+    >
+      <div>
+        {/* Post content */}
+        <Mdx code={post.body.code} />
+      </div>
+      <div className="hidden xl:block">
+        <div className="sticky top-16">
+          <DashboardTableOfContents toc={toc} />
+        </div>
+      </div>
+    </article>
+  )
+}
+```
+
+## Styling MDX Components
+
+Custom components allow us to style markdown elements with Tailwind CSS. Here are a few key patterns:
+
+### Custom Heading Styles
+
+Each heading level gets its own Tailwind classes for consistent typography:
+
+| Element | Font Size  | Weight     | Additional Styles |
+| ------- | ---------- | ---------- | ----------------- |
+| `h1`    | `text-4xl` | `bold`     | `tracking-tight`  |
+| `h2`    | `text-3xl` | `semibold` | `border-b`        |
+| `h3`    | `text-2xl` | `semibold` | —                 |
+| `h4`    | `text-xl`  | `semibold` | —                 |
+
+### Code Block Styling
+
+Code blocks require special CSS to work with `rehype-pretty-code`:
+
+```css title="styles/mdx.css"
+[data-rehype-pretty-code-fragment] code {
+  @apply grid min-w-full break-words rounded-none
+    border-0 bg-transparent p-0 text-sm text-black;
+  counter-reset: line;
+  box-decoration-break: clone;
+}
+
+[data-rehype-pretty-code-fragment] .line {
+  @apply px-4 py-1;
+}
+
+[data-rehype-pretty-code-fragment] .line--highlighted {
+  @apply bg-slate-300 bg-opacity-10;
+}
+```
+
+## Performance Considerations
+
+When building a blog with Next.js, keep these performance tips in mind:
+
+1. **Static Generation** — Use `generateStaticParams` to pre-render all blog posts at build time.
+2. **Image Optimization** — Use the `next/image` component for automatic image optimization.
+3. **Code Splitting** — MDX components are automatically code-split by Next.js.
+4. **Font Loading** — Use `next/font` to optimize web font loading and prevent layout shift.
+
+> The combination of static generation and incremental static regeneration makes Next.js an excellent choice for content-heavy sites like blogs.
+
+## Conclusion
+
+Building a blog with Next.js, MDX, and Contentlayer gives you the best of both worlds: the developer experience of writing in markdown with the power of React components. Add syntax highlighting with Rehype Pretty Code and a dynamic table of contents, and you have a world-class technical blog.
+
+The key pieces to remember are:
+
+- **Contentlayer** for type-safe content management
+- **rehype-pretty-code** for syntax highlighting
+- **mdast-util-toc** for extracting table of contents
+- **IntersectionObserver** for active heading tracking
+- **Tailwind CSS** for consistent, responsive styling
